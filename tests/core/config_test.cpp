@@ -28,6 +28,30 @@ std::filesystem::path write_config( const std::string& content )
 int main()
 {
   {
+    auto path = write_config( "chain:\n  frozen-accounts: [first]\n"
+                              "global:\n  frozen-accounts: [second]\n" );
+    for( bool strict: { false, true } )
+    {
+      const auto cfg = load_config( path, {}, {}, strict );
+      assert( cfg.frozen_account_entries.size() == 2 );
+      assert( cfg.frozen_account_entries[ 0 ] == "first" );
+      assert( cfg.frozen_account_entries[ 1 ] == "second" );
+    }
+    std::filesystem::remove( path );
+    for( const auto& value: { "not-a-list", "[valid, {invalid: item}]" } )
+    {
+      path = write_config( std::string( "chain:\n  frozen-accounts: " ) + value + "\n" );
+      for( bool strict: { false, true } )
+      {
+        bool rejected = false;
+        try { (void)load_config( path, {}, {}, strict ); }
+        catch( const std::exception& ) { rejected = true; }
+        assert( rejected );
+      }
+      std::filesystem::remove( path );
+    }
+  }
+  {
     NodeConfig defaults;
     assert( defaults.rocksdb_blocks_zstd_level == 0 );
     assert( defaults.rocksdb_blocks_zstd_dictionary_bytes == 0 );

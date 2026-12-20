@@ -121,6 +121,7 @@ struct NodeConfig
   // ── Chain ──
   uint64_t chain_jobs                    = 2;
   bool verify_blocks                     = false;
+  std::vector< std::string > frozen_account_entries;
   uint64_t read_compute_bandwidth_limit  = 10'000'000;
   uint64_t pending_transaction_limit     = 10;
   bool disable_pending_transaction_limit = false;

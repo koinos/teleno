@@ -53,6 +53,7 @@
 
 // Phase 1: chain controller (internal, AMQP replaced by MonolithClient)
 #include <koinos/chain/controller.hpp>
+#include <koinos/chain/freeze.hpp>
 #include <koinos/chain/indexer.hpp>
 #include "core/monolith_client.hpp"
 #include "core/monolith_rpc_client.hpp"
@@ -704,6 +705,19 @@ private:
 // ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
+std::vector< chain::frozen_account > parse_frozen_accounts( const node::NodeConfig& cfg )
+{
+  std::vector< chain::frozen_account > result;
+  for( const auto& entry: cfg.frozen_account_entries )
+  {
+    auto parsed = chain::parse_frozen_account( entry );
+    if( !parsed )
+      throw std::invalid_argument( "Invalid frozen-accounts entry" );
+    result.push_back( *parsed );
+  }
+  return result;
+}
+
 int main( int argc, char** argv )
 {
   try
@@ -857,6 +871,7 @@ int main( int argc, char** argv )
           else
           {
             auto checked = node::load_config( config_path, enables, disables, true );
+            (void)parse_frozen_accounts( checked );
             checked.basedir = basedir;
             if( auto jobs = vm[ JOBS_OPTION ].as< uint64_t >(); jobs > 0 ) checked.chain_jobs = jobs;
             if( auto value = vm[ LOG_LEVEL_OPTION ].as< std::string >(); !value.empty() ) checked.log_level = value;
@@ -973,6 +988,7 @@ int main( int argc, char** argv )
 #endif
     std::filesystem::create_directories( basedir );
     node::NodeConfig cfg = node::load_config( config_path, enables, disables );
+    chain::set_frozen_accounts( parse_frozen_accounts( cfg ) );
     cfg.basedir = basedir;
 
     // CLI overrides
@@ -1428,6 +1444,16 @@ int main( int argc, char** argv )
                   << " backup_id=" << result.backup_id
                   << " pre_restore_dir=" << result.pre_restore_dir.string()
                   << " observer_first=" << ( result.start_as_observer_first ? "true" : "false" );
+    }
+
+    if( cfg.frozen_account_entries.empty() )
+    {
+      LOG( info ) << "[chain] No frozen accounts";
+    }
+    else
+    {
+      for( const auto& entry: cfg.frozen_account_entries )
+        LOG( info ) << "[chain] Frozen account: " << entry;
     }
 
     // Log enabled features

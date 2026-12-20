@@ -2,6 +2,7 @@
 #include <koinos/broadcast/broadcast.pb.h>
 
 #include <koinos/chain/constants.hpp>
+#include <koinos/chain/freeze.hpp>
 #include <koinos/chain/controller.hpp>
 #include <koinos/chain/exceptions.hpp>
 #include <koinos/chain/execution_context.hpp>
@@ -685,6 +686,13 @@ bool controller_impl::apply_block_delta( const protocol::block& block,
                                          uint64_t index_to,
                                          const std::optional< std::string >& expected_root )
 {
+  if( freeze_active( block.header().height() ) )
+  {
+    apply_block( block,
+                 apply_block_options{ index_to, std::chrono::system_clock::now(), false, expected_root, false } );
+    return false;
+  }
+
   uint64_t index_message_interval                  = std::max( 10'000ull, index_to / 1'000ull );
   static constexpr std::chrono::seconds time_delta = std::chrono::seconds( 5 );
 

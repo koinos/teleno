@@ -329,6 +329,7 @@ add_library(chain
   koinos/chain/chronicler.cpp
   koinos/chain/controller.cpp
   koinos/chain/execution_context.cpp
+  koinos/chain/freeze.cpp
   koinos/chain/host_api.cpp
   koinos/chain/indexer.cpp
   koinos/chain/proto_utils.cpp
@@ -624,6 +625,10 @@ if(KOINOS_BUILD_TESTS)
 
   add_test(NAME koinos_service_registry_test COMMAND koinos_service_registry_test)
 
+  add_executable(koinos_freeze_test ../tests/chain/freeze_test.cpp)
+  target_link_libraries(koinos_freeze_test PRIVATE chain)
+  add_test(NAME koinos_freeze_test COMMAND koinos_freeze_test)
+
   add_executable(koinos_controller_delta_test
     ../tests/chain/controller_delta_test.cpp)
 
@@ -631,6 +636,7 @@ if(KOINOS_BUILD_TESTS)
     chain mempool_lib)
 
   add_test(NAME koinos_controller_delta_test COMMAND koinos_controller_delta_test)
+  add_test(NAME koinos_freeze_replay_test COMMAND koinos_controller_delta_test --freeze-replay)
 
   add_executable(koinos_host_memory_test ../tests/vm/host_memory_test.cpp)
   target_link_libraries(koinos_host_memory_test PRIVATE chain)
@@ -1056,6 +1062,7 @@ if(KOINOS_BUILD_TESTS)
     koinos_config_test
     koinos_service_registry_test
     koinos_controller_delta_test
+    koinos_freeze_test
     koinos_indexer_lookahead_test
     koinos_historical_fast_replay_fixture_test
     koinos_rocksdb_manager_test

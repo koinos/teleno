@@ -1,3 +1,4 @@
+#include <koinos/chain/freeze.hpp>
 #include "koinos/chain/controller.hpp"
 #include "koinos/chain/rectify.hpp"
 #include "koinos/chain/state.hpp"
@@ -40,13 +41,14 @@ crypto::private_key block_signing_key()
     crypto::hash( crypto::multicodec::sha2_256, std::string( "teleno checked replay test seed" ) ) );
 }
 
-chain::genesis_data make_genesis()
+chain::genesis_data make_genesis(
+  const std::string& genesis_address = block_signing_key().get_public_key().to_address_bytes() )
 {
   chain::genesis_data genesis;
   auto* entry = genesis.add_entries();
   *entry->mutable_space() = chain::state::space::metadata();
   entry->set_key( chain::state::key::genesis_key );
-  entry->set_value( block_signing_key().get_public_key().to_address_bytes() );
+  entry->set_value( genesis_address );
 
   chain::resource_limit_data resource_limits;
   resource_limits.set_disk_storage_cost( 10 );
@@ -405,6 +407,65 @@ void assert_throws_with( const std::function< void() >& fn, const std::string& e
     assert( std::string( e.what() ).find( expected ) != std::string::npos );
   }
   assert( threw );
+}
+
+void test_freeze_replay()
+{
+  const auto frozen = crypto::private_key::regenerate(
+    crypto::hash( crypto::multicodec::sha2_256, std::string( "teleno-freeze-replay-fixture" ) ) )
+                        .get_public_key().to_address_bytes();
+  chain::set_frozen_accounts( { { frozen, 1, 1 } } );
+  assert( chain::freeze_active( 1 ) );
+  chain::controller c;
+  c.open( std::make_shared< state_db::backends::map::map_backend >(),
+          make_genesis( "synthetic-genesis" ),
+          chain::fork_resolution_algorithm::pob,
+          false );
+
+  const auto initial = c.get_head_info();
+  protocol::block block;
+  auto* header = block.mutable_header();
+  header->set_height( 1 );
+  header->set_timestamp( 1 );
+  header->set_previous( initial.head_topology().id() );
+  header->set_previous_state_merkle_root( initial.head_state_merkle_root() );
+  header->set_signer( frozen );
+  header->set_transaction_merkle_root( "unused" );
+  block.set_id( util::converter::as< std::string >( crypto::hash( crypto::multicodec::sha2_256, *header ) ) );
+  block.set_signature( "unused" );
+  const auto receipt = make_receipt( block, make_delta_entry() );
+
+  const auto reject = [&]( const std::function< void() >& fn )
+  {
+    assert_throws_with( fn, "a frozen address is the signer of the block" );
+    assert( c.get_head_info().head_topology().id() == initial.head_topology().id() );
+    assert( c.get_head_info().head_state_merkle_root() == initial.head_state_merkle_root() );
+  };
+  reject( [&] { c.apply_block_delta_checked( block, receipt, receipt.state_merkle_root(), 2 ); } );
+  reject( [&] { c.apply_block_delta( block, receipt, 1 ); } );
+  rpc::chain::submit_block_request request;
+  *request.mutable_block() = block;
+  reject( [&] { c.submit_block( request ); } );
+
+  for( const bool as_payer: { true, false } )
+  {
+    rpc::chain::submit_transaction_request local;
+    local.set_broadcast( false );
+    auto* tx = local.mutable_transaction();
+    auto* fields = tx->mutable_header();
+    fields->set_chain_id( c.get_chain_id().chain_id() );
+    fields->set_payer( as_payer ? frozen : "ordinary" );
+    if( !as_payer )
+      fields->set_payee( frozen );
+    fields->set_rc_limit( 1'000'000 );
+    fields->set_operation_merkle_root( "unused" );
+    tx->set_id( util::converter::as< std::string >( crypto::hash( crypto::multicodec::sha2_256, *fields ) ) );
+    tx->add_signatures( "unused" );
+    assert_throws_with( [&] { c.submit_transaction( local ); }, "a frozen address is payer or payee" );
+    assert( c.get_head_info().head_topology().id() == initial.head_topology().id() );
+    assert( c.get_head_info().head_state_merkle_root() == initial.head_state_merkle_root() );
+  }
+  chain::set_frozen_accounts( {} );
 }
 
 void test_apply_block_delta_rejects_parent_state_merkle_mismatch()
@@ -928,8 +989,13 @@ void test_vm_allocation_failure_is_not_a_transaction_reversion()
 
 } // namespace
 
-int main()
+int main( int argc, char** argv )
 {
+  if( argc == 2 && std::string( argv[ 1 ] ) == "--freeze-replay" )
+  {
+    test_freeze_replay();
+    return 0;
+  }
   test_apply_block_delta_rejects_parent_state_merkle_mismatch();
   test_apply_block_delta_rejects_receipt_state_merkle_mismatch();
   test_apply_block_delta_preserves_absent_remove_tombstone();

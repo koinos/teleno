@@ -13,12 +13,14 @@
 #include <koinos/chain/constants.hpp>
 #include <koinos/chain/events.pb.h>
 #include <koinos/chain/execution_context.hpp>
+#include <koinos/chain/freeze.hpp>
 #include <koinos/chain/host_api.hpp>
 #include <koinos/chain/proto_utils.hpp>
 #include <koinos/chain/session.hpp>
 #include <koinos/chain/state.hpp>
 #include <koinos/chain/system_calls.hpp>
 #include <koinos/chain/thunk_dispatcher.hpp>
+#include <koinos/crypto/elliptic.hpp>
 #include <koinos/crypto/multihash.hpp>
 
 #include <koinos/log.hpp>
@@ -194,6 +196,45 @@ bool validate_utf( const std::basic_string< T >& p_str )
   return true;
 }
 
+static uint64_t height_for_freeze( execution_context& context )
+{
+  return context.get_state_node()->revision() + ( context.intent() == intent::transaction_application ? 1 : 0 );
+}
+
+static bool signed_by_frozen_account( const protocol::transaction& trx, uint64_t height )
+{
+  if( !freeze_active( height ) )
+    return false;
+
+  std::string signatures;
+  for( const auto& signature: trx.signatures() )
+    signatures += signature;
+
+  const auto id          = util::converter::to< crypto::multihash >( trx.id() );
+  const std::size_t size = sizeof( crypto::recoverable_signature );
+  for( std::size_t i = 0; i + size <= signatures.size(); i += size )
+  {
+    try
+    {
+      const auto signature = util::converter::as< crypto::recoverable_signature >( signatures.substr( i, size ) );
+      if( is_frozen( crypto::public_key::recover( signature, id ).to_address_bytes(), height ) )
+        return true;
+    }
+    catch( const node::LocalCapacityExceeded& )
+    {
+      throw;
+    }
+    catch( const std::bad_alloc& )
+    {
+      throw;
+    }
+    catch( ... )
+    {
+    }
+  }
+  return false;
+}
+
 namespace thunk {
 
 void _nop( execution_context& ) {}
@@ -246,6 +287,10 @@ THUNK_DEFINE( void, apply_block, ( (const protocol::block&)block ) )
     KOINOS_ASSERT( context.intent() == intent::block_application || context.intent() == intent::block_proposal,
                    insufficient_privileges_exception,
                    "expected block application intent while applying block" );
+
+    KOINOS_ASSERT( !is_frozen( block.header().signer(), height_for_freeze( context ) ),
+                   failure_exception,
+                   "a frozen address is the signer of the block" );
 
     block_guard guard( context, block );
 
@@ -404,6 +449,11 @@ THUNK_DEFINE( void, apply_transaction, ( (const protocol::transaction&)trx ) )
                    read_only_context_exception,
                    "unable to perform action while context is read only" );
 
+    const auto height = height_for_freeze( context );
+    KOINOS_ASSERT( !is_frozen( trx.header().payer(), height ) && !is_frozen( trx.header().payee(), height ),
+                   failure_exception,
+                   "a frozen address is payer or payee of the transaction" );
+
     transaction_guard guard( context, trx );
 
     const auto& payer = trx.header().payer();
@@ -520,6 +570,10 @@ THUNK_DEFINE( void, apply_transaction, ( (const protocol::transaction&)trx ) )
       assert( false );
       throw;
     }
+
+    KOINOS_ASSERT( !signed_by_frozen_account( trx, height ),
+                   failure_exception,
+                   "transaction is signed by a frozen address" );
 
     // The anonymous node must be created after requiring authority and the pre transaction callback
     // because those calls might write to database and those writes must persist regardless of whether

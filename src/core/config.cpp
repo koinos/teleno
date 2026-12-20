@@ -74,6 +74,29 @@ std::vector< std::string > yaml_get_string_list( const YAML::Node& node, const s
   return result;
 }
 
+std::vector< std::string > yaml_get_frozen_account_entries( const YAML::Node& section )
+{
+  if( !section.IsDefined() || section.IsNull() )
+    return {};
+  if( !section.IsMap() )
+    throw std::invalid_argument( "Frozen account configuration section must be a mapping" );
+
+  const auto entries = section[ "frozen-accounts" ];
+  if( !entries.IsDefined() || entries.IsNull() )
+    return {};
+  if( !entries.IsSequence() )
+    throw std::invalid_argument( "frozen-accounts must be a list" );
+
+  std::vector< std::string > result;
+  for( const auto& entry: entries )
+  {
+    if( !entry.IsScalar() )
+      throw std::invalid_argument( "frozen-accounts entries must be strings" );
+    result.push_back( entry.as< std::string >() );
+  }
+  return result;
+}
+
 std::string yaml_get_string_scalar( const YAML::Node& node, const std::string& key, const std::string& fallback = {} )
 {
   auto value = yaml_child( node, key );
@@ -205,6 +228,10 @@ NodeConfig load_config( const std::filesystem::path& config_path,
   if( std::filesystem::exists( config_path ) )
   {
     YAML::Node root = YAML::LoadFile( config_path.string() );
+    cfg.frozen_account_entries = yaml_get_frozen_account_entries( yaml_child( root, "chain" ) );
+    auto global_frozen_accounts = yaml_get_frozen_account_entries( yaml_child( root, "global" ) );
+    cfg.frozen_account_entries.insert( cfg.frozen_account_entries.end(),
+                                       global_frozen_accounts.begin(), global_frozen_accounts.end() );
     if( strict )
     {
       if( !root.IsMap() )
